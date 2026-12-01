@@ -6,6 +6,22 @@ llama.cpp with the `mistral-mosaic` architecture, to run the GGUF files of [Mist
 - Change: one patch, the same as `patch/mistral-mosaic.patch` in the model repository. Only `src/`, `include/llama.h`, the GGUF converter and one example change; ggml and its backends are not changed.
 - Branch `mosaic` has the patch. The upstream CI workflows are removed here; `.github/workflows/mosaic-release.yml` builds the release packages.
 
+## One line
+
+Downloads the prebuilt package for your GPU, the Q4_K_M GGUF from Hugging Face, and starts `llama-server` (open http://localhost:8080).
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts/mosaic/run.ps1 | iex
+```
+
+```bash
+# Linux x64
+curl -fsSL https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts/mosaic/run.sh | bash
+```
+
+Options are environment variables: `MOSAIC_QUANT` (Q4_K_M), `MOSAIC_DIR`, `MOSAIC_CTX` (4096), `MOSAIC_PORT` (8080), `MOSAIC_BUILD` (auto).
+
 ## Prebuilt binaries
 
 See [Releases](https://github.com/Eureka-COM/llama.cpp-mosaic/releases). Windows (CUDA 13.5, CUDA 12.4, CPU) and Linux (CUDA 12.8, CPU), x64. The CUDA packages include the CUDA runtime libraries.

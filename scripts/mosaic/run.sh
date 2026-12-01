@@ -38,7 +38,7 @@ BIN="$DIR/bin-$TAG-$BUILD"
 if [ ! -x "$BIN/llama-server" ]; then
   mkdir -p "$BIN"
   echo "download: $(basename "$url")"
-  curl -fL "$url" | tar -xz -C "$BIN" --strip-components=1
+  curl -fL --progress-bar "$url" | tar -xz -C "$BIN" --strip-components=1
 fi
 
 export LLAMA_CACHE="$DIR/models"
