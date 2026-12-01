@@ -195,7 +195,6 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: ./artifact
-          merge-multiple: true
       - name: Make the packages
         run: bash .github/mosaic-merge.sh ./artifact
       - name: Create release

@@ -2,7 +2,7 @@
 # Make the release packages from the build artifacts in $1. Writes llama-$TAG-bin-*.{zip,tar.gz} to the current dir.
 set -euo pipefail
 A=$1
-ls -laR "$A" | head -60
+ls -la "$A"
 
 # find a payload by name: a file, or a directory that holds the file or the unpacked contents
 get() {
