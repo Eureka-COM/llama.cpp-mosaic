@@ -1,8 +1,8 @@
 # Download prebuilt llama.cpp-mosaic and run MistralMosaic-24B-v2 (GGUF) with llama-server.
 # One line (PowerShell):
 #   irm https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts/mosaic/run.ps1 | iex
-# Options (environment variables): MOSAIC_QUANT (Q4_K_M), MOSAIC_DIR ($HOME\mistral-mosaic), MOSAIC_CTX (4096),
-#   MOSAIC_PORT (8080), MOSAIC_BUILD (auto | cuda-13.5 | cuda-12.4 | cpu), MOSAIC_TAG (latest release)
+# Options (environment variables): MOSAIC_QUANT (Q4_K_M | Q3_K_M | Q6_K | Q8_0), MOSAIC_DIR ($HOME\mistral-mosaic), MOSAIC_CTX (4096),
+#   MOSAIC_PORT (8080), MOSAIC_BUILD (auto | cuda-13.5 | cuda-12.4 | cpu), MOSAIC_NGL (GPU layers; default: llama.cpp fits them to the GPU memory), MOSAIC_TAG (latest release)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -15,6 +15,7 @@ $ctx   = Get-Opt 'MOSAIC_CTX' '4096'
 $port  = Get-Opt 'MOSAIC_PORT' '8080'
 $build = Get-Opt 'MOSAIC_BUILD' 'auto'
 $tag   = Get-Opt 'MOSAIC_TAG' ''
+$ngl   = Get-Opt 'MOSAIC_NGL' ''
 $repo  = 'Eureka-COM/llama.cpp-mosaic'
 $model = 'Eureka-COM/MistralMosaic-24B-v2-GGUF'
 
@@ -53,8 +54,10 @@ if (-not (Test-Path $exe)) {
 }
 
 $env:LLAMA_CACHE = Join-Path $dir 'models'
-$ngl = if ($build -eq 'cpu') { '0' } else { '99' }
+# without -ngl, llama.cpp puts as many layers on the GPU as fit (Q8_0 and Q6_K do not fit whole in 32 GB)
+$extra = @()
+if ($build -eq 'cpu') { $extra = @('-ngl', '0') } elseif ($ngl -ne '') { $extra = @('-ngl', $ngl) }
 Write-Host "model: ${model}:$quant (the first run downloads it into $env:LLAMA_CACHE)"
 Write-Host "open http://localhost:$port when the server says it is listening. Stop with Ctrl+C."
 Write-Host "MistralMosaic-24B-v2 is a base model: it continues text and does not follow chat instructions."
-& $exe -hf "${model}:$quant" -c $ctx -ngl $ngl -fa on --port $port
+& $exe -hf "${model}:$quant" -c $ctx @extra -fa on --port $port
