@@ -1,12 +1,14 @@
 name: Release (mistral-mosaic)
 
 # Builds llama.cpp with the mistral-mosaic architecture and publishes binaries.
-# Push a tag like mosaic-b1 to build and release. workflow_dispatch builds without a release.
+# Run it by hand. With a tag (like mosaic-b1) it creates that release; without one it only keeps the packages as a run artifact.
 on:
-  push:
-    tags:
-      - 'mosaic-*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create (like mosaic-b1). Empty: build only.'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -14,7 +16,7 @@ permissions:
 
 env:
   CMAKE_ARGS: "-DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON"
-  TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('mosaic-dev-{0}', github.run_number) }}
+  TAG: ${{ inputs.tag != '' && inputs.tag || format('mosaic-dev-{0}', github.run_number) }}
 
 jobs:
   ui-build:
@@ -208,14 +210,14 @@ jobs:
           mv llama-${TAG}-bin-ubuntu-*.tar.gz ..
           cd .. && ls -la *.zip *.tar.gz
       - name: Create release
-        if: ${{ github.ref_type == 'tag' }}
+        if: ${{ inputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" --title "$TAG" --notes-file .github/mosaic-release-notes.md \
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file .github/mosaic-release-notes.md \
             llama-${TAG}-bin-*.zip llama-${TAG}-bin-*.tar.gz
       - name: Keep the packages (no tag)
-        if: ${{ github.ref_type != 'tag' }}
+        if: ${{ inputs.tag == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: packages
