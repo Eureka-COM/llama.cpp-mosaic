@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Download prebuilt llama.cpp-mosaic and run MistralMosaic-24B-v2 (GGUF) with llama-server.
+# One line (Linux x64):
+#   curl -fsSL https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts/mosaic/run.sh | bash
+# Options (environment variables): MOSAIC_QUANT (Q4_K_M), MOSAIC_DIR (~/mistral-mosaic), MOSAIC_CTX (4096),
+#   MOSAIC_PORT (8080), MOSAIC_BUILD (auto | cuda-12.8 | cpu), MOSAIC_TAG (latest release)
+set -euo pipefail
+
+QUANT=${MOSAIC_QUANT:-Q4_K_M}
+DIR=${MOSAIC_DIR:-$HOME/mistral-mosaic}
+CTX=${MOSAIC_CTX:-4096}
+PORT=${MOSAIC_PORT:-8080}
+BUILD=${MOSAIC_BUILD:-auto}
+TAG=${MOSAIC_TAG:-}
+REPO=Eureka-COM/llama.cpp-mosaic
+MODEL=Eureka-COM/MistralMosaic-24B-v2-GGUF
+
+if [ "$BUILD" = auto ]; then
+  BUILD=cpu
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    cv=$(nvidia-smi | sed -n 's/.*CUDA Version: *\([0-9]*\)\.\([0-9]*\).*/\1 \2/p' | head -1)
+    if [ -n "$cv" ]; then
+      set -- $cv
+      [ $(( $1 * 100 + $2 )) -ge 1208 ] && BUILD=cuda-12.8
+    fi
+  fi
+fi
+echo "build: $BUILD"
+
+if [ -z "$TAG" ]; then api="https://api.github.com/repos/$REPO/releases/latest"; else api="https://api.github.com/repos/$REPO/releases/tags/$TAG"; fi
+json=$(curl -fsSL "$api")
+TAG=$(printf '%s' "$json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
+url=$(printf '%s' "$json" | sed -n "s/.*\"browser_download_url\": *\"\([^\"]*-bin-ubuntu-$BUILD-x64\.tar\.gz\)\".*/\1/p" | head -1)
+[ -n "$url" ] || { echo "no package for $BUILD in release $TAG" >&2; exit 1; }
+
+BIN="$DIR/bin-$TAG-$BUILD"
+if [ ! -x "$BIN/llama-server" ]; then
+  mkdir -p "$BIN"
+  echo "download: $(basename "$url")"
+  curl -fL "$url" | tar -xz -C "$BIN" --strip-components=1
+fi
+
+export LLAMA_CACHE="$DIR/models"
+NGL=99; [ "$BUILD" = cpu ] && NGL=0
+echo "model: $MODEL:$QUANT (the first run downloads it into $LLAMA_CACHE)"
+echo "open http://localhost:$PORT when the server says it is listening. Stop with Ctrl+C."
+echo "MistralMosaic-24B-v2 is a base model: it continues text and does not follow chat instructions."
+exec "$BIN/llama-server" -hf "$MODEL:$QUANT" -c "$CTX" -ngl "$NGL" -fa on --port "$PORT"
