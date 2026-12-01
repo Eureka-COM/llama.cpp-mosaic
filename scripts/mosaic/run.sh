@@ -18,10 +18,11 @@ MODEL=Eureka-COM/MistralMosaic-24B-v2-GGUF
 if [ "$BUILD" = auto ]; then
   BUILD=cpu
   if command -v nvidia-smi >/dev/null 2>&1; then
-    cv=$(nvidia-smi | sed -n 's/.*CUDA Version: *\([0-9]*\)\.\([0-9]*\).*/\1 \2/p' | head -1)
+    # older drivers print "CUDA Version: 12.8", newer ones "CUDA UMD Version: 13.4"
+    cv=$(nvidia-smi | sed -n 's/.*CUDA \(UMD \)\{0,1\}Version: *\([0-9]*\)\.\([0-9]*\).*/\2 \3/p' | head -1)
     if [ -n "$cv" ]; then
       set -- $cv
-      [ $(( $1 * 100 + $2 )) -ge 1208 ] && BUILD=cuda-12.8
+      if [ "$1" -ge 13 ] || { [ "$1" -eq 12 ] && [ "$2" -ge 8 ]; }; then BUILD=cuda-12.8; fi
     fi
   fi
 fi

@@ -23,9 +23,11 @@ if ($build -eq 'auto') {
     $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
     if ($smi) {
         $head = (& nvidia-smi) -join "`n"
-        if ($head -match 'CUDA Version:\s*([0-9]+)\.([0-9]+)') {
-            $cv = [int]$Matches[1] * 100 + [int]$Matches[2]
-            if ($cv -ge 1305) { $build = 'cuda-13.5' } elseif ($cv -ge 1204) { $build = 'cuda-12.4' }
+        # older drivers print "CUDA Version: 12.8", newer ones "CUDA UMD Version: 13.4"
+        if ($head -match 'CUDA (UMD )?Version:\s*([0-9]+)\.([0-9]+)') {
+            $major = [int]$Matches[2]; $minor = [int]$Matches[3]
+            # a CUDA 13.x driver runs the CUDA 13.5 build (minor version compatibility)
+            if ($major -ge 13) { $build = 'cuda-13.5' } elseif ($major -eq 12 -and $minor -ge 4) { $build = 'cuda-12.4' }
         }
     }
 }
