@@ -63,7 +63,7 @@ jobs:
     steps:
       - name: Install git
         run: |
-          apt-get update
+          for i in 1 2 3; do apt-get -o Acquire::Retries=5 update && break; sleep 30; done
           apt-get install -y --no-install-recommends git
       - uses: actions/checkout@v6
         with:
@@ -76,7 +76,7 @@ jobs:
           path: ui/apps/chat/dist
       - name: Dependencies
         run: |
-          apt-get update
+          apt-get -o Acquire::Retries=5 update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build libssl-dev
       - name: Build
         run: |
