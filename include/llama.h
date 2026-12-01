@@ -783,6 +783,14 @@ extern "C" {
             llama_memory_t mem,
                       bool data);
 
+    // MistralMosaic: positions where documents start in a sequence (0 always starts one); returns false if the
+    // memory is not a MistralMosaic memory. the cluster memory reads the earlier documents (LLAMA_MOSAIC_CLUSTER=1)
+    LLAMA_API bool llama_memory_mosaic_set_doc_starts(
+            llama_memory_t mem,
+              llama_seq_id seq_id,
+         const llama_pos * starts,
+                   int32_t n_starts);
+
     // Removes all tokens that belong to the specified sequence and have positions in [p0, p1)
     // Returns false if a partial sequence cannot be removed. Removing a whole sequence never fails
     // seq_id < 0 : match any sequence [TAG_LLAMA_SEQ_ID_NEG]

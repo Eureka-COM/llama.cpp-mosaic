@@ -763,6 +763,7 @@ class MODEL_ARCH(IntEnum):
     RND1             = auto()
     PANGU_EMBED      = auto()
     MISTRAL3         = auto()
+    MISTRAL_MOSAIC   = auto()
     EAGLE3           = auto()
     DFLASH           = auto()
     MISTRAL4         = auto()
@@ -844,6 +845,23 @@ class MODEL_TENSOR(IntEnum):
     ATTN_POST_NORM       = auto()
     ATTN_ROT_EMBD        = auto()
     ATTN_SINKS           = auto()
+    MOSAIC_NORM            = auto()
+    MOSAIC_LONG_K          = auto()
+    MOSAIC_LONG_V          = auto()
+    MOSAIC_LONG_OUT        = auto()
+    MOSAIC_LONG_INTERP     = auto()
+    MOSAIC_LONG_BW_BIAS    = auto()
+    MOSAIC_LONG_BW_SCALE   = auto()
+    MOSAIC_LONG_BW_EXP     = auto()
+    MOSAIC_LONG_VSCALE     = auto()
+    MOSAIC_CLUSTER_K       = auto()
+    MOSAIC_CLUSTER_V       = auto()
+    MOSAIC_CLUSTER_OUT     = auto()
+    MOSAIC_CLUSTER_INTERP  = auto()
+    MOSAIC_CLUSTER_BW_BIAS = auto()
+    MOSAIC_CLUSTER_BW_SCALE = auto()
+    MOSAIC_CLUSTER_BW_EXP  = auto()
+    MOSAIC_CLUSTER_VSCALE  = auto()
     ATTN_SSMAX           = auto()
     ATTN_GATE            = auto()
     ATTN_RESID_ALPHA     = auto()
@@ -1794,6 +1812,7 @@ MODEL_ARCH_NAMES: dict[MODEL_ARCH, str] = {
     MODEL_ARCH.RND1:             "rnd1",
     MODEL_ARCH.PANGU_EMBED:      "pangu-embedded",
     MODEL_ARCH.MISTRAL3:         "mistral3",
+    MODEL_ARCH.MISTRAL_MOSAIC:   "mistral-mosaic",
     MODEL_ARCH.EAGLE3:           "eagle3",
     MODEL_ARCH.DFLASH:           "dflash",
     MODEL_ARCH.MISTRAL4:         "mistral4",
@@ -1871,6 +1890,23 @@ TENSOR_NAMES: dict[MODEL_TENSOR, str] = {
     MODEL_TENSOR.ATTN_OUT:                  "blk.{bid}.attn_output",
     MODEL_TENSOR.ATTN_ROT_EMBD:             "blk.{bid}.attn_rot_embd",
     MODEL_TENSOR.ATTN_SINKS:                "blk.{bid}.attn_sinks",
+    MODEL_TENSOR.MOSAIC_NORM:                "blk.{bid}.mosaic_norm",
+    MODEL_TENSOR.MOSAIC_LONG_K:              "blk.{bid}.mosaic_long_k",
+    MODEL_TENSOR.MOSAIC_LONG_V:              "blk.{bid}.mosaic_long_v",
+    MODEL_TENSOR.MOSAIC_LONG_OUT:            "blk.{bid}.mosaic_long_out",
+    MODEL_TENSOR.MOSAIC_LONG_INTERP:         "blk.{bid}.mosaic_long_interp",
+    MODEL_TENSOR.MOSAIC_LONG_BW_BIAS:        "blk.{bid}.mosaic_long_bw_bias",
+    MODEL_TENSOR.MOSAIC_LONG_BW_SCALE:       "blk.{bid}.mosaic_long_bw_scale",
+    MODEL_TENSOR.MOSAIC_LONG_BW_EXP:         "blk.{bid}.mosaic_long_bw_exp",
+    MODEL_TENSOR.MOSAIC_LONG_VSCALE:         "blk.{bid}.mosaic_long_vscale",
+    MODEL_TENSOR.MOSAIC_CLUSTER_K:           "blk.{bid}.mosaic_cluster_k",
+    MODEL_TENSOR.MOSAIC_CLUSTER_V:           "blk.{bid}.mosaic_cluster_v",
+    MODEL_TENSOR.MOSAIC_CLUSTER_OUT:         "blk.{bid}.mosaic_cluster_out",
+    MODEL_TENSOR.MOSAIC_CLUSTER_INTERP:      "blk.{bid}.mosaic_cluster_interp",
+    MODEL_TENSOR.MOSAIC_CLUSTER_BW_BIAS:     "blk.{bid}.mosaic_cluster_bw_bias",
+    MODEL_TENSOR.MOSAIC_CLUSTER_BW_SCALE:    "blk.{bid}.mosaic_cluster_bw_scale",
+    MODEL_TENSOR.MOSAIC_CLUSTER_BW_EXP:      "blk.{bid}.mosaic_cluster_bw_exp",
+    MODEL_TENSOR.MOSAIC_CLUSTER_VSCALE:      "blk.{bid}.mosaic_cluster_vscale",
     MODEL_TENSOR.ATTN_SSMAX:                "blk.{bid}.attn_ssmax",
     MODEL_TENSOR.ATTN_GATE:                 "blk.{bid}.attn_gate",
     MODEL_TENSOR.ATTN_RESID_ALPHA:          "blk.{bid}.attn_resid_alpha",
@@ -6506,6 +6542,37 @@ MODEL_TENSORS: dict[MODEL_ARCH, list[MODEL_TENSOR]] = {
         MODEL_TENSOR.FFN_GATE,
         MODEL_TENSOR.FFN_DOWN,
         MODEL_TENSOR.FFN_UP,
+    ],
+    MODEL_ARCH.MISTRAL_MOSAIC: [
+        MODEL_TENSOR.TOKEN_EMBD,
+        MODEL_TENSOR.OUTPUT_NORM,
+        MODEL_TENSOR.OUTPUT,
+        MODEL_TENSOR.ATTN_NORM,
+        MODEL_TENSOR.ATTN_Q,
+        MODEL_TENSOR.ATTN_K,
+        MODEL_TENSOR.ATTN_V,
+        MODEL_TENSOR.ATTN_OUT,
+        MODEL_TENSOR.FFN_NORM,
+        MODEL_TENSOR.FFN_GATE,
+        MODEL_TENSOR.FFN_DOWN,
+        MODEL_TENSOR.FFN_UP,
+        MODEL_TENSOR.MOSAIC_NORM,
+        MODEL_TENSOR.MOSAIC_LONG_K,
+        MODEL_TENSOR.MOSAIC_LONG_V,
+        MODEL_TENSOR.MOSAIC_LONG_OUT,
+        MODEL_TENSOR.MOSAIC_LONG_INTERP,
+        MODEL_TENSOR.MOSAIC_LONG_BW_BIAS,
+        MODEL_TENSOR.MOSAIC_LONG_BW_SCALE,
+        MODEL_TENSOR.MOSAIC_LONG_BW_EXP,
+        MODEL_TENSOR.MOSAIC_LONG_VSCALE,
+        MODEL_TENSOR.MOSAIC_CLUSTER_K,
+        MODEL_TENSOR.MOSAIC_CLUSTER_V,
+        MODEL_TENSOR.MOSAIC_CLUSTER_OUT,
+        MODEL_TENSOR.MOSAIC_CLUSTER_INTERP,
+        MODEL_TENSOR.MOSAIC_CLUSTER_BW_BIAS,
+        MODEL_TENSOR.MOSAIC_CLUSTER_BW_SCALE,
+        MODEL_TENSOR.MOSAIC_CLUSTER_BW_EXP,
+        MODEL_TENSOR.MOSAIC_CLUSTER_VSCALE,
     ],
     MODEL_ARCH.MISTRAL3: [
         MODEL_TENSOR.TOKEN_EMBD,

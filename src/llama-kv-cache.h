@@ -207,6 +207,12 @@ public:
     ggml_tensor * get_k(ggml_context * ctx, int32_t il, uint32_t n_kv, const slot_info & sinfo) const;
     ggml_tensor * get_v(ggml_context * ctx, int32_t il, uint32_t n_kv, const slot_info & sinfo) const;
 
+    // the whole V tensor of a layer as 2D [n_embd_v_gqa, kv_size*n_stream] (requires !v_trans)
+    ggml_tensor * get_v_2d(ggml_context * ctx, int32_t il) const;
+
+    // cell of (seq_id, pos), -1 if none
+    int32_t find_cell(llama_seq_id seq_id, llama_pos pos) const;
+
     ggml_tensor * get_k_scale(int32_t il) const;
     ggml_tensor * get_v_scale(int32_t il) const;
 
@@ -435,6 +441,8 @@ public:
     // get views of the current state of the cache
     ggml_tensor * get_k(ggml_context * ctx, int32_t il) const;
     ggml_tensor * get_v(ggml_context * ctx, int32_t il) const;
+    ggml_tensor * get_v_2d(ggml_context * ctx, int32_t il) const;
+    int32_t find_cell(llama_seq_id seq_id, llama_pos pos) const;
 
     ggml_tensor * get_k_scale(int32_t il) const;
     ggml_tensor * get_v_scale(int32_t il) const;

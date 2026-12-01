@@ -1,3 +1,6 @@
+> [!NOTE]
+> **This fork adds the `mistral-mosaic` architecture** (for [MistralMosaic-24B-v2](https://huggingface.co/Eureka-COM/MistralMosaic-24B-v2-GGUF)). See [MOSAIC.md](MOSAIC.md) and [Releases](https://github.com/Eureka-COM/llama.cpp-mosaic/releases) for prebuilt binaries. Everything below is the upstream README.
+
 # llama.cpp
 
 ![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)

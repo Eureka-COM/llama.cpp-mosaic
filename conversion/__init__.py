@@ -233,6 +233,7 @@ TEXT_MODEL_MAP: dict[str, str] = {
     "MistralLarge4ForConditionalGeneration": "mistral4",
     "VoxtralRealtimeForConditionalGeneration": "mistral3",
     "MistralForCausalLM": "llama",
+    "MistralMosaicForCausalLM": "mistral_mosaic",
     "MixtralForCausalLM": "llama",
     "ModernBertDecisionModel": "bert",
     "ModernBertForMaskedLM": "bert",

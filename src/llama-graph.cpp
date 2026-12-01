@@ -9,6 +9,7 @@
 
 #include "llama-kv-cache.h"
 #include "llama-kv-cache-iswa.h"
+#include "llama-kv-cache-mosaic.h"
 #include "llama-kv-cache-dsa.h"
 #include "llama-kv-cache-dsa-iswa.h"
 #include "llama-kv-cache-msa.h"
@@ -19,6 +20,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <unordered_map>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -4859,4 +4861,266 @@ int32_t llama_relative_position_bucket(llama_pos x, llama_pos y, uint64_t n_buck
     relative_bucket += (relative_position < max_exact ? relative_position : relative_position_if_large);
 
     return relative_bucket;
+}
+
+//
+// MistralMosaic
+//
+
+llm_graph_input_mosaic::llm_graph_input_mosaic(
+        const llama_hparams & hparams,
+        const llama_cparams & cparams,
+        const llama_kv_cache_mosaic_context * mctx) :
+    hparams(hparams),
+    cparams(cparams),
+    mctx(mctx) {
+    const void * ud = mctx->get_mem();
+
+    rule_short   = { llama_mosaic_mask_rule::SHORT,   0,                              llama_kv_cache_mosaic::doc_of_cb, ud };
+    rule_long    = { llama_mosaic_mask_rule::LONG,    (int32_t) hparams.mosaic_skip,  llama_kv_cache_mosaic::doc_of_cb, ud };
+    rule_cluster = { llama_mosaic_mask_rule::CLUSTER, 0,                              llama_kv_cache_mosaic::doc_of_cb, ud };
+}
+
+void llm_graph_input_mosaic::set_input(const llama_ubatch * ubatch) {
+    const auto * swa  = mctx->get_swa();
+    const auto * base = mctx->get_base();
+    const auto * mem  = mctx->get_mem();
+
+    swa->set_input_k_idxs(k_idxs_swa, ubatch);
+    swa->set_input_v_idxs(v_idxs_swa, ubatch);
+    swa->set_input_attn_mask(mask_short, ubatch, cparams.causal_attn);
+
+    base->set_input_k_idxs(k_idxs, ubatch);
+    base->set_input_v_idxs(v_idxs, ubatch);
+    base->set_input_attn_mask(mask_long, ubatch, cparams.causal_attn);
+    if (mask_cluster.raw) {
+        base->set_input_attn_mask(mask_cluster, ubatch, cparams.causal_attn);
+    }
+
+    const uint32_t n_tokens = ubatch->n_tokens;
+    const int32_t  n_skip   = (int32_t) hparams.mosaic_skip;
+
+    GGML_ASSERT(ggml_backend_buffer_is_host(v_idxs->buffer));
+    const int64_t * own = (const int64_t *) v_idxs->data;
+
+    // ubatch index of (seq, pos)
+    std::unordered_map<uint64_t, int32_t> at;
+    at.reserve(n_tokens);
+    auto key = [](llama_seq_id s, llama_pos p) { return ((uint64_t) (uint32_t) s << 32) | (uint32_t) p; };
+    for (uint32_t i = 0; i < n_tokens; ++i) {
+        at[key(ubatch->seq_id[i][0], ubatch->pos[i])] = (int32_t) i;
+    }
+
+    std::vector<int32_t> v_pos(n_tokens), v_next(n_tokens), v_prev(n_tokens), v_pcell(n_tokens);
+    std::vector<float>   v_logl(n_tokens), v_logc(n_tokens), v_vall(n_tokens), v_valc(n_tokens);
+    std::vector<float>   v_hasn(n_tokens), v_sub(n_tokens), v_sca(n_tokens), v_sno(n_tokens);
+    std::vector<int64_t> v_fix(n_tokens);
+
+    const float tiny = 1e-30f;
+
+    for (uint32_t i = 0; i < n_tokens; ++i) {
+        const llama_seq_id seq = ubatch->seq_id[i][0];
+        const llama_pos    p   = ubatch->pos[i];
+
+        llama_pos start = 0;
+        const int32_t d = mem->doc_of(seq, p, &start);
+        const int32_t tok = p - start + 1;
+
+        v_pos[i]  = p - start;
+        v_logl[i] = logf(std::max((float) std::max(tok - n_skip, 0), tiny));
+        v_logc[i] = logf(std::max((float) start, tiny));
+        v_vall[i] = tok > n_skip ? 1.0f : 0.0f;
+        v_valc[i] = d > 0        ? 1.0f : 0.0f;
+
+        auto itn = at.find(key(seq, p + 1));
+        v_next[i] = itn != at.end() ? itn->second : (int32_t) i;
+        v_hasn[i] = itn != at.end() ? 1.0f : 0.0f;
+
+        v_prev[i]  = (int32_t) i;
+        v_pcell[i] = (int32_t) own[i];
+        v_fix[i]   = own[i];
+        v_sub[i] = v_sca[i] = v_sno[i] = 0.0f;
+
+        auto itp = p > 0 ? at.find(key(seq, p - 1)) : at.end();
+        if (itp != at.end()) {
+            v_prev[i] = itp->second;
+            v_fix[i]  = own[itp->second];
+            v_sub[i]  = 1.0f;
+        } else {
+            const int32_t c = p > 0 ? base->find_cell(seq, p - 1) : -1;
+            if (c >= 0) {
+                v_pcell[i] = c;
+                v_fix[i]   = c;
+                v_sca[i]   = 1.0f;
+            } else {
+                v_sno[i]   = 1.0f;
+            }
+        }
+    }
+
+    auto put = [](ggml_tensor * t, const void * src) {
+        if (t && t->buffer) {
+            ggml_backend_tensor_set(t, src, 0, ggml_nbytes(t));
+        }
+    };
+
+    put(pos_doc,       v_pos.data());
+    put(logn_long,     v_logl.data());
+    put(logn_cluster,  v_logc.data());
+    put(valid_long,    v_vall.data());
+    put(valid_cluster, v_valc.data());
+    put(next_ub,       v_next.data());
+    put(has_next,      v_hasn.data());
+    put(prev_ub,       v_prev.data());
+    put(prev_cell,     v_pcell.data());
+    put(sel_ub,        v_sub.data());
+    put(sel_cache,     v_sca.data());
+    put(sel_none,      v_sno.data());
+    put(fix_cells,     v_fix.data());
+}
+
+llm_graph_input_mosaic * llm_graph_context::build_inp_mosaic() const {
+    const auto * mctx_cur = static_cast<const llama_kv_cache_mosaic_context *>(mctx);
+
+    auto inp = std::make_unique<llm_graph_input_mosaic>(hparams, cparams, mctx_cur);
+
+    const auto * swa  = mctx_cur->get_swa();
+    const auto * base = mctx_cur->get_base();
+
+    inp->k_idxs_swa = swa->build_input_k_idxs(ctx0, ubatch);
+    inp->v_idxs_swa = swa->build_input_v_idxs(ctx0, ubatch);
+    inp->mask_short.raw    = build_attn_inp_kq_mask(ctx0, swa, ubatch, cparams);
+    inp->mask_short.n_kv   = swa->get_n_kv();
+    inp->mask_short.mosaic = &inp->rule_short;
+
+    inp->k_idxs = base->build_input_k_idxs(ctx0, ubatch);
+    inp->v_idxs = base->build_input_v_idxs(ctx0, ubatch);
+    inp->mask_long.raw    = build_attn_inp_kq_mask(ctx0, base, ubatch, cparams);
+    inp->mask_long.n_kv   = base->get_n_kv();
+    inp->mask_long.mosaic = &inp->rule_long;
+
+    if (mctx_cur->get_mem()->has_cluster()) {
+        inp->mask_cluster.raw    = build_attn_inp_kq_mask(ctx0, base, ubatch, cparams);
+        inp->mask_cluster.n_kv   = base->get_n_kv();
+        inp->mask_cluster.mosaic = &inp->rule_cluster;
+    }
+
+    const int64_t n_tok = ubatch.n_tokens;
+
+    auto mk = [&](ggml_type type, int64_t ne2, const char * name) {
+        ggml_tensor * t = ne2 ? ggml_new_tensor_3d(ctx0, type, 1, 1, n_tok) : ggml_new_tensor_1d(ctx0, type, n_tok);
+        ggml_set_input(t);
+        ggml_set_name(t, name);
+        return t;
+    };
+
+    inp->pos_doc       = mk(GGML_TYPE_I32, 0, "mosaic_pos_doc");
+    inp->logn_long     = mk(GGML_TYPE_F32, 1, "mosaic_logn_long");
+    inp->logn_cluster  = mk(GGML_TYPE_F32, 1, "mosaic_logn_cluster");
+    inp->valid_long    = mk(GGML_TYPE_F32, 1, "mosaic_valid_long");
+    inp->valid_cluster = mk(GGML_TYPE_F32, 1, "mosaic_valid_cluster");
+    inp->next_ub       = mk(GGML_TYPE_I32, 0, "mosaic_next_ub");
+    inp->has_next      = mk(GGML_TYPE_F32, 1, "mosaic_has_next");
+    inp->prev_ub       = mk(GGML_TYPE_I32, 0, "mosaic_prev_ub");
+    inp->prev_cell     = mk(GGML_TYPE_I32, 0, "mosaic_prev_cell");
+    inp->sel_ub        = mk(GGML_TYPE_F32, 1, "mosaic_sel_ub");
+    inp->sel_cache     = mk(GGML_TYPE_F32, 1, "mosaic_sel_cache");
+    inp->sel_none      = mk(GGML_TYPE_F32, 1, "mosaic_sel_none");
+    inp->fix_cells     = mk(GGML_TYPE_I64, 0, "mosaic_fix_cells");
+
+    return (llm_graph_input_mosaic *) res->add_input(std::move(inp));
+}
+
+ggml_tensor * llm_graph_context::build_mosaic_short(
+        llm_graph_input_mosaic * inp,
+        ggml_tensor * q_cur,
+        ggml_tensor * k_cur,
+        ggml_tensor * v_cur,
+              float   kq_scale,
+                int   il) const {
+    const auto * swa = inp->mctx->get_swa();
+    const int32_t ilv = llama_kv_cache_mosaic::il_short(il);
+
+    ggml_build_forward_expand(gf, q_cur);
+    ggml_build_forward_expand(gf, k_cur);
+    ggml_build_forward_expand(gf, v_cur);
+
+    ggml_build_forward_expand(gf, swa->cpy_k(ctx0, k_cur, inp->k_idxs_swa, ilv));
+    ggml_build_forward_expand(gf, swa->cpy_v(ctx0, v_cur, inp->v_idxs_swa, ilv));
+
+    ggml_tensor * k = swa->get_k(ctx0, ilv);
+    ggml_tensor * v = swa->get_v(ctx0, ilv);
+
+    ggml_tensor * cur = build_attn_mha(q_cur, k, v, nullptr, inp->mask_short.raw, nullptr, nullptr, nullptr, 0, kq_scale, il,
+            nullptr, nullptr, swa->get_k_scale(ilv), swa->get_v_scale(ilv));
+    cb(cur, "mosaic_short_out", il);
+
+    return cur;
+}
+
+ggml_tensor * llm_graph_context::build_mosaic_mem(
+        llm_graph_input_mosaic * inp,
+        ggml_tensor * q_cur,
+        ggml_tensor * k_cur,
+        ggml_tensor * xv_cur,
+        ggml_tensor * w_interp,
+               bool   cluster,
+                int   il) const {
+    const auto * base = inp->mctx->get_base();
+    const int32_t ilv = cluster ? llama_kv_cache_mosaic::il_cluster(il) : llama_kv_cache_mosaic::il_long(il);
+
+    const int64_t d = xv_cur->ne[0];
+    const int64_t H = xv_cur->ne[1];
+    const int64_t T = xv_cur->ne[2];
+
+    const float eps = 1e-12f;
+
+    ggml_tensor * w = ggml_reshape_3d(ctx0, w_interp, 1, H, 1);
+
+    // normalize((1 - w)*a + w*b) per head
+    auto mix = [&](ggml_tensor * a, ggml_tensor * b) {
+        return ggml_l2_norm(ctx0, ggml_add(ctx0, a, ggml_mul(ctx0, ggml_sub(ctx0, b, a), w)), eps);
+    };
+    auto rows = [&](ggml_tensor * x3, ggml_tensor * idx) {
+        return ggml_reshape_3d(ctx0, ggml_get_rows(ctx0, ggml_reshape_2d(ctx0, x3, d*H, T), idx), d, H, T);
+    };
+
+    xv_cur = ggml_cont(ctx0, xv_cur);
+
+    // C[i]: value of token i completed with the next token of the ubatch
+    ggml_tensor * C = mix(rows(xv_cur, inp->next_ub), xv_cur);
+
+    // own cell: completed when the next token is in the ubatch, raw otherwise
+    // (written so that has_next = 1 gives C exactly: the next token writes C to the same cell)
+    ggml_tensor * no_next = ggml_scale_bias(ctx0, inp->has_next, -1.0f, 1.0f);
+    ggml_tensor * own = ggml_add(ctx0, ggml_mul(ctx0, C, inp->has_next), ggml_mul(ctx0, xv_cur, no_next));
+
+    ggml_build_forward_expand(gf, q_cur);
+    ggml_build_forward_expand(gf, k_cur);
+
+    ggml_build_forward_expand(gf, base->cpy_k(ctx0, k_cur, inp->k_idxs, ilv));
+
+    ggml_tensor * stored = base->cpy_v(ctx0, own, inp->v_idxs, ilv);
+    ggml_build_forward_expand(gf, stored);
+
+    // the previous token's value, completed now: from the ubatch, from its raw value in the cache, or none
+    ggml_tensor * v2d = ggml_reshape_2d(ctx0, stored, stored->ne[0], ggml_nelements(stored)/stored->ne[0]);
+    ggml_tensor * raw_prev = ggml_reshape_3d(ctx0, ggml_get_rows(ctx0, v2d, inp->prev_cell), d, H, T);
+
+    ggml_tensor * fix = ggml_mul(ctx0, rows(C, inp->prev_ub), inp->sel_ub);
+    fix = ggml_add(ctx0, fix, ggml_mul(ctx0, mix(xv_cur, raw_prev), inp->sel_cache));
+    fix = ggml_add(ctx0, fix, ggml_mul(ctx0, own, inp->sel_none));
+
+    ggml_build_forward_expand(gf, base->cpy_v(ctx0, fix, inp->fix_cells, ilv));
+
+    ggml_tensor * k = base->get_k(ctx0, ilv);
+    ggml_tensor * v = base->get_v(ctx0, ilv);
+
+    const auto & mask = cluster ? inp->mask_cluster : inp->mask_long;
+
+    ggml_tensor * cur = build_attn_mha(q_cur, k, v, nullptr, mask.raw, nullptr, nullptr, nullptr, 0, 1.0f, il,
+            nullptr, nullptr, base->get_k_scale(ilv), base->get_v_scale(ilv));
+    cb(cur, cluster ? "mosaic_cluster_out" : "mosaic_long_out", il);
+
+    return cur;
 }

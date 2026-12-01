@@ -214,7 +214,7 @@ llama_kv_cache::llama_kv_cache(
         ggml_backend_buffer_type_t buft = ggml_backend_cpu_buffer_type();
 
         if (offload) {
-            auto * dev = model.dev_layer(il);
+            auto * dev = model.dev_layer(il / hparams.n_kv_per_layer);
             buft = ggml_backend_dev_buffer_type(dev);
 
             dev_name = ggml_backend_dev_name(dev);
@@ -246,7 +246,9 @@ llama_kv_cache::llama_kv_cache(
 
         map_layer_ids[il] = layers.size();
 
-        layers.push_back({ il, k, v, model.layers[il].k_cache_s, model.layers[il].v_cache_s, k_stream, v_stream, });
+        const auto & layer_model = model.layers[il / hparams.n_kv_per_layer];
+
+        layers.push_back({ il, k, v, layer_model.k_cache_s, layer_model.v_cache_s, k_stream, v_stream, });
     }
 
     if (reuse) {
@@ -1455,6 +1457,31 @@ ggml_tensor * llama_kv_cache::get_v(ggml_context * ctx, int32_t il, uint32_t n_k
             ggml_row_size(v->type, kv_size*n_embd_v_gqa)*sinfo.s0);
 }
 
+ggml_tensor * llama_kv_cache::get_v_2d(ggml_context * ctx, int32_t il) const {
+    GGML_ASSERT(!v_trans);
+
+    const int32_t ikv = map_layer_ids.at(il);
+
+    auto * v = layers[ikv].v;
+
+    return ggml_reshape_2d(ctx, v, v->ne[0], ggml_nelements(v)/v->ne[0]);
+}
+
+int32_t llama_kv_cache::find_cell(llama_seq_id seq_id, llama_pos pos) const {
+    const uint32_t s = seq_to_stream[seq_id];
+
+    const auto & cells = v_cells[s];
+
+    for (uint32_t i = 0; i < cells.size(); ++i) {
+        if (!cells.is_empty(i) && cells.seq_has(i, seq_id) && cells.pos_get(i) == pos) {
+            // global index over the streams, as the cell indices used by set_rows
+            return (int32_t) (s*cells.size() + i);
+        }
+    }
+
+    return -1;
+}
+
 ggml_tensor * llama_kv_cache::get_k_scale(int32_t il) const {
     if (!ggml_needs_scale(type_k())) {
         return nullptr;
@@ -1692,6 +1719,9 @@ struct args_set_input_attn_mask {
 
     // every token of a sequence reuses the mask row of the first one (dspark draft blocks)
     bool block_uniform;
+
+    // MistralMosaic rule, nullptr if none
+    const llama_mosaic_mask_rule * mosaic;
 };
 
 template<typename T, bool causal, bool swa, bool is_2d, bool alibi>
@@ -1704,6 +1734,8 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
 
     const uint32_t       n_swa    = args.n_swa;
     const llama_swa_type swa_type = args.swa_type;
+
+    const llama_mosaic_mask_rule * mosaic = args.mosaic;
 
     const int64_t n_kv     = args.n_kv;
     const int64_t n_stream = args.n_stream;
@@ -1753,6 +1785,19 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
             const llama_pos p1_x = is_2d ? ubatch->pos[iq + ubatch->n_tokens*2] : 0;
             const llama_pos p1_y = is_2d ? ubatch->pos[iq + ubatch->n_tokens]   : 0;
 
+            // MistralMosaic: document of the query, and whether the row can read nothing (then it reads itself)
+            int32_t   m_d1    = 0;
+            llama_pos m_s1    = 0;
+            bool      m_empty = false;
+            if (mosaic) {
+                m_d1 = mosaic->doc_of(mosaic->ud, seq_id, p1, &m_s1);
+                if (mosaic->mode == llama_mosaic_mask_rule::LONG) {
+                    m_empty = p1 - m_s1 + 1 <= mosaic->n_skip;
+                } else if (mosaic->mode == llama_mosaic_mask_rule::CLUSTER) {
+                    m_empty = m_d1 == 0;
+                }
+            }
+
             const uint64_t idst = n_kv*i;
 
             // for tokens of the same sequence, the mask is mostly the same, so we can reuse it
@@ -1765,7 +1810,8 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
 
             auto & idxs = seq_idxs[seq_id];
 
-            if (!alibi) {
+            // the mosaic rules depend on the document of each query, so every row is built in full
+            if (!alibi && !mosaic) {
                 if (seq_srct.find(seq_id) != seq_srct.end()) {
                     const uint32_t srct = seq_srct[seq_id];
 
@@ -1843,6 +1889,19 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
                     // see llama_non_causal_type
                     const bool in_span = !causal && args.hparams.non_causal_type == LLAMA_NON_CAUSAL_TYPE_SWA_FULL && p0 >= seq_pos_min[seq_id];
                     if (!in_span && llama_hparams::is_masked_swa(n_swa, swa_type, p0, p1)) {
+                        goto skip;
+                    }
+                }
+
+                if (mosaic) {
+                    const int32_t d0 = mosaic->doc_of(mosaic->ud, seq_id, p0, nullptr);
+                    bool keep = false;
+                    switch (mosaic->mode) {
+                        case llama_mosaic_mask_rule::SHORT:   keep = d0 == m_d1; break;
+                        case llama_mosaic_mask_rule::LONG:    keep = d0 == m_d1 && p1 - p0 >= mosaic->n_skip; break;
+                        case llama_mosaic_mask_rule::CLUSTER: keep = d0 <  m_d1; break;
+                    }
+                    if (!keep && !(m_empty && p0 == p1)) {
                         goto skip;
                     }
                 }
@@ -1959,6 +2018,7 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const 
             /*.n_tps            =*/ n_tps,
             /*.rows             =*/ rows,
             /*.block_uniform    =*/ attn_mask.block_uniform,
+            /*.mosaic           =*/ attn_mask.mosaic,
         };
 
         if (dst->type == GGML_TYPE_F16) {
@@ -3186,6 +3246,14 @@ ggml_tensor * llama_kv_cache_context::get_k(ggml_context * ctx, int32_t il) cons
 
 ggml_tensor * llama_kv_cache_context::get_v(ggml_context * ctx, int32_t il) const {
     return kv->get_v(ctx, il, n_kv, sinfos[i_cur]);
+}
+
+ggml_tensor * llama_kv_cache_context::get_v_2d(ggml_context * ctx, int32_t il) const {
+    return kv->get_v_2d(ctx, il);
+}
+
+int32_t llama_kv_cache_context::find_cell(llama_seq_id seq_id, llama_pos pos) const {
+    return kv->find_cell(seq_id, pos);
 }
 
 ggml_tensor * llama_kv_cache_context::get_k_scale(int32_t il) const {

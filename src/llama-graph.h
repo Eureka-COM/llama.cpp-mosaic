@@ -35,6 +35,7 @@ class llama_kv_cache_msa_context;
 class llama_kv_cache_dsv4_raw_context;
 class llama_kv_cache_dsv4_context;
 class llama_kv_cache_iswa_context;
+class llama_kv_cache_mosaic_context;
 class llama_memory_recurrent_context;
 class llama_memory_hybrid_context;
 class llama_memory_hybrid_iswa_context;
@@ -367,6 +368,18 @@ public:
 // the mask has two shapes depending on whether `rows` is used:
 //   rows != nullptr: [n_kv_rows, n_batch/n_slices, 1, n_slices]
 //   rows == nullptr: [n_kv,      n_batch/n_stream, 1, n_stream]
+// extra mask rule of the MistralMosaic memories (see llama-kv-cache-mosaic.h), applied on top of causal/SWA
+struct llama_mosaic_mask_rule {
+    enum mode_t : int32_t { SHORT = 0, LONG = 1, CLUSTER = 2 };
+
+    mode_t  mode   = SHORT;
+    int32_t n_skip = 0; // LONG: read keys at least n_skip positions back
+
+    // document of a position in a sequence, and its start
+    int32_t (*doc_of)(const void * ud, llama_seq_id seq_id, llama_pos pos, llama_pos * start) = nullptr;
+    const void * ud = nullptr;
+};
+
 struct llm_attn_mask {
     ggml_tensor * raw  = nullptr;
     ggml_tensor * rows = nullptr; // I32 [n_kv_rows, n_slices]
@@ -374,6 +387,9 @@ struct llm_attn_mask {
 
     // fill every token of a sequence with the mask row of its first token (dspark draft blocks)
     bool block_uniform = false;
+
+    // MistralMosaic: extra rule (documents, skip), nullptr if none
+    const llama_mosaic_mask_rule * mosaic = nullptr;
 };
 
 class llm_graph_input_attn_no_cache : public llm_graph_input_i {
@@ -585,6 +601,56 @@ public:
     const llama_cparams cparams;
 
     const llama_kv_cache_iswa_context * mctx;
+};
+
+// MistralMosaic: inputs of the short memory (SWA cache) and of the long and cluster memories (base cache)
+class llm_graph_input_mosaic : public llm_graph_input_i {
+public:
+    llm_graph_input_mosaic(
+            const llama_hparams & hparams,
+            const llama_cparams & cparams,
+            const llama_kv_cache_mosaic_context * mctx);
+    ~llm_graph_input_mosaic() = default;
+
+    void set_input(const llama_ubatch * ubatch) override;
+
+    // the mask rules hold the document lookup, so the graph is rebuilt for every ubatch
+    bool can_reuse(const llm_graph_params & params) override { GGML_UNUSED(params); return false; }
+
+    ggml_tensor * k_idxs_swa = nullptr; // I64 [n_batch]
+    ggml_tensor * v_idxs_swa = nullptr; // I64 [n_batch]
+    ggml_tensor * k_idxs     = nullptr; // I64 [n_batch]
+    ggml_tensor * v_idxs     = nullptr; // I64 [n_batch]
+
+    llm_attn_mask mask_short;
+    llm_attn_mask mask_long;
+    llm_attn_mask mask_cluster;
+
+    ggml_tensor * pos_doc       = nullptr; // I32 [n_batch]       position in the document (RoPE of the short memory)
+    ggml_tensor * logn_long     = nullptr; // F32 [1, 1, n_batch] log(max(tok - skip, 0)), tok = 1-based position in the document
+    ggml_tensor * logn_cluster  = nullptr; // F32 [1, 1, n_batch] log(tokens of the earlier documents)
+    ggml_tensor * valid_long    = nullptr; // F32 [1, 1, n_batch] 1 if the long memory has something to read
+    ggml_tensor * valid_cluster = nullptr; // F32 [1, 1, n_batch] 1 if the cluster memory has something to read
+
+    // the values look one token ahead (see llama-kv-cache-mosaic.h)
+    ggml_tensor * next_ub   = nullptr; // I32 [n_batch]       ubatch index of the next token of the sequence (itself if none)
+    ggml_tensor * has_next  = nullptr; // F32 [1, 1, n_batch]
+    ggml_tensor * prev_ub   = nullptr; // I32 [n_batch]       ubatch index of the previous token (itself if not in the ubatch)
+    ggml_tensor * prev_cell = nullptr; // I32 [n_batch]       cell of the previous token when it is only in the cache (else own cell)
+    ggml_tensor * sel_ub    = nullptr; // F32 [1, 1, n_batch] the previous token is in the ubatch
+    ggml_tensor * sel_cache = nullptr; // F32 [1, 1, n_batch] the previous token is only in the cache
+    ggml_tensor * sel_none  = nullptr; // F32 [1, 1, n_batch] no previous token
+    ggml_tensor * fix_cells = nullptr; // I64 [n_batch]       cell that receives the completed previous value (own cell if none)
+
+    // the masks point at these
+    llama_mosaic_mask_rule rule_short;
+    llama_mosaic_mask_rule rule_long;
+    llama_mosaic_mask_rule rule_cluster;
+
+    const llama_hparams hparams;
+    const llama_cparams cparams;
+
+    const llama_kv_cache_mosaic_context * mctx;
 };
 
 class llm_graph_input_attn_k_iswa : public llm_graph_input_i {
@@ -1441,6 +1507,28 @@ struct llm_graph_context {
                     int   il) const;
 
     llm_graph_input_attn_kv_iswa * build_attn_inp_kv_iswa() const;
+
+    // MistralMosaic
+    llm_graph_input_mosaic * build_inp_mosaic() const;
+
+    // short memory: attention over the window of the document, returns [n_embd_head*n_head, n_tokens]
+    ggml_tensor * build_mosaic_short(
+            llm_graph_input_mosaic * inp,
+            ggml_tensor * q_cur, // [n_embd_head, n_head, n_tokens], RoPE applied
+            ggml_tensor * k_cur,
+            ggml_tensor * v_cur,
+                  float   kq_scale,
+                    int   il) const;
+
+    // long or cluster memory: stores k and the look-ahead values, then reads, returns [n_embd_head*n_head, n_tokens]
+    ggml_tensor * build_mosaic_mem(
+            llm_graph_input_mosaic * inp,
+            ggml_tensor * q_cur,    // [n_embd_head, n_head, n_tokens] = beta * k
+            ggml_tensor * k_cur,    // [n_embd_head, n_head, n_tokens], unit length
+            ggml_tensor * xv_cur,   // [n_embd_head, n_head, n_tokens], raw values
+            ggml_tensor * w_interp, // [n_head]
+                   bool   cluster,
+                    int   il) const;
 
     llm_graph_input_dsv4 * build_inp_dsv4() const;
 

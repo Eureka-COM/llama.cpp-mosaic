@@ -55,7 +55,7 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
             return false;
         }
 
-        return !model.hparams.is_swa(il);
+        return !hparams.is_swa(il);
     };
 
     const layer_filter_cb filter_swa  = [&](int32_t il) {
@@ -63,7 +63,7 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
             return false;
         }
 
-        return  model.hparams.is_swa(il);
+        return  hparams.is_swa(il);
     };
 
     const uint32_t size_base = kv_size;

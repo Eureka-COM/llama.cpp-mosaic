@@ -194,6 +194,14 @@ struct llama_hparams {
     // the size of the sliding window (0 - no SWA)
     uint32_t n_swa = 0;
 
+    // MistralMosaic: heads of the long and cluster memories, and how far back the long memory starts reading
+    uint32_t mosaic_n_head_long = 0;
+    uint32_t mosaic_skip        = 0;
+    float    mosaic_norm_eps    = 0.0f; // eps of mosaic_norm (the norm before the long and cluster memories)
+
+    // cache layers per model layer (MistralMosaic: 3, see llama-kv-cache-mosaic.h); maps a cache layer to its model layer
+    uint32_t n_kv_per_layer = 1;
+
     // see llama_non_causal_type
     // note: for SWA_FULL, older tokens (outside the current ubatch) are still window-clipped
     llama_non_causal_type non_causal_type = LLAMA_NON_CAUSAL_TYPE_ALL;

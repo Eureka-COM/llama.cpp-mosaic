@@ -524,6 +524,15 @@ struct llama_layer {
     // openai-moe
     struct ggml_tensor * attn_sinks = nullptr;
 
+    // MistralMosaic: long and cluster memories (Mosaics), and the norm before them
+    struct ggml_tensor * mosaic_norm = nullptr;
+    struct ggml_tensor * mosaic_long_k = nullptr, * mosaic_long_v = nullptr, * mosaic_long_out = nullptr;
+    struct ggml_tensor * mosaic_long_interp = nullptr, * mosaic_long_bw_bias = nullptr, * mosaic_long_bw_scale = nullptr;
+    struct ggml_tensor * mosaic_long_bw_exp = nullptr, * mosaic_long_vscale = nullptr;
+    struct ggml_tensor * mosaic_cluster_k = nullptr, * mosaic_cluster_v = nullptr, * mosaic_cluster_out = nullptr;
+    struct ggml_tensor * mosaic_cluster_interp = nullptr, * mosaic_cluster_bw_bias = nullptr, * mosaic_cluster_bw_scale = nullptr;
+    struct ggml_tensor * mosaic_cluster_bw_exp = nullptr, * mosaic_cluster_vscale = nullptr;
+
     // DeepSeek-V4
     struct ggml_tensor * attn_kv_norm = nullptr;
     struct ggml_tensor * hc_attn_fn   = nullptr;

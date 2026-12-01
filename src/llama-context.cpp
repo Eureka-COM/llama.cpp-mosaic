@@ -1,3 +1,4 @@
+#include "llama-kv-cache-mosaic.h"
 #include "llama-context.h"
 
 #include "ggml.h"
@@ -4873,6 +4874,21 @@ void llama_memory_clear(llama_memory_t mem, bool data) {
     }
 
     mem->clear(data);
+}
+
+bool llama_memory_mosaic_set_doc_starts(
+        llama_memory_t mem,
+          llama_seq_id seq_id,
+     const llama_pos * starts,
+               int32_t n_starts) {
+    auto * m = dynamic_cast<llama_kv_cache_mosaic *>(mem);
+    if (!m) {
+        return false;
+    }
+
+    m->set_doc_starts(seq_id, std::vector<llama_pos>(starts, starts + std::max(n_starts, 0)));
+
+    return true;
 }
 
 bool llama_memory_seq_rm(
