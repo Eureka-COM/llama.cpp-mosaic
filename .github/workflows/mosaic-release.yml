@@ -196,19 +196,8 @@ jobs:
         with:
           path: ./artifact
           merge-multiple: true
-      - name: Merge windows packages
-        run: |
-          set -e
-          cd artifact
-          mkdir -p cpu && unzip -q llama-bin-win-cpu-x64.zip -d cpu
-          (cd cpu && zip -qr ../../llama-${TAG}-bin-win-cpu-x64.zip .)
-          for v in 12.4 13.5; do
-            rm -rf w && cp -r cpu w
-            unzip -q -o cuda-win-$v-x64.zip -d w
-            (cd w && zip -qr ../../llama-${TAG}-bin-win-cuda-$v-x64.zip .)
-          done
-          mv llama-${TAG}-bin-ubuntu-*.tar.gz ..
-          cd .. && ls -la *.zip *.tar.gz
+      - name: Make the packages
+        run: bash .github/mosaic-merge.sh ./artifact
       - name: Create release
         if: ${{ inputs.tag != '' }}
         env:
