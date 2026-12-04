@@ -45,6 +45,7 @@ cmake --build build -j --config Release --target llama-completion llama-server
 - MistralMosaic-24B-v2 is a base model, not instruction-tuned. Use `-no-cnv` and plain text prompts. It does not follow chat instructions.
 - Set `-c`. The long memory keeps about 0.78 MiB per token of context.
 - Limits (from the model card): one document per sequence in the command-line tools; a sequence cannot be cut back to an earlier position, so a server reuses no cached prompt prefix; no context shifting.
+- mosaic-b1's `llama-server` aborted (`failed to remove sequence`) on a request whose prompt shared only part of the previous one, such as the second message of a chat. mosaic-b2 processes the whole prompt again instead.
 
 ## License
 

@@ -4276,6 +4276,15 @@ private:
                             SLT_WRN(slot, "n_past was set to %d\n", n_past);
                         }
 
+                        // a memory that removes whole sequences only (like mistral-mosaic) cannot be cut back
+                        // to n_past: process the whole prompt again instead of aborting in seq_rm
+                        if (ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL && n_past > 0 && n_past < slot.prompt.n_tokens() &&
+                            !llama_memory_seq_rm(llama_get_memory(ctx_tgt), slot.id, slot.prompt.tokens.pos_next(n_past), -1)) {
+                            SLT_TRC(slot, "partial sequence removal is not supported, processing the whole prompt again (n_past = %d)\n", n_past);
+                            n_past = 0;
+                            slot.prompt.checkpoints.clear();
+                        }
+
                         slot.stats.n_prompt_cached    = n_past;
                         slot.stats.n_prompt_processed = 0;
 
