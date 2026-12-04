@@ -1,7 +1,7 @@
-# Download prebuilt llama.cpp-mosaic and run MistralMosaic-24B-v2 (GGUF) with llama-server.
+# Download prebuilt llama.cpp-mosaic and run MistralMosaic-24B-Instruct (chat, default) or -v2 (base) as GGUF with llama-server.
 # One line (PowerShell):
 #   irm https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts/mosaic/run.ps1 | iex
-# Options (environment variables): MOSAIC_QUANT (Q4_K_M | Q3_K_M | Q6_K | Q8_0), MOSAIC_DIR ($HOME\mistral-mosaic), MOSAIC_CTX (4096),
+# Options (environment variables): MOSAIC_MODEL (instruct | v2), MOSAIC_QUANT (Q4_K_M; see the model's GGUF page for the others), MOSAIC_DIR ($HOME\mistral-mosaic), MOSAIC_CTX (4096),
 #   MOSAIC_PORT (8080), MOSAIC_BUILD (auto | cuda-13.5 | cuda-12.4 | cpu), MOSAIC_NGL (GPU layers; default: llama.cpp fits them to the GPU memory), MOSAIC_TAG (latest release)
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +17,12 @@ $build = Get-Opt 'MOSAIC_BUILD' 'auto'
 $tag   = Get-Opt 'MOSAIC_TAG' ''
 $ngl   = Get-Opt 'MOSAIC_NGL' ''
 $repo  = 'Eureka-COM/llama.cpp-mosaic'
-$model = 'Eureka-COM/MistralMosaic-24B-v2-GGUF'
+$which = Get-Opt 'MOSAIC_MODEL' 'instruct'
+switch ($which) {
+    'instruct' { $model = 'Eureka-COM/MistralMosaic-24B-Instruct-GGUF' }
+    'v2'       { $model = 'Eureka-COM/MistralMosaic-24B-v2-GGUF' }
+    default    { throw 'MOSAIC_MODEL must be instruct or v2' }
+}
 
 if ($build -eq 'auto') {
     $build = 'cpu'
@@ -59,5 +64,5 @@ $extra = @()
 if ($build -eq 'cpu') { $extra = @('-ngl', '0') } elseif ($ngl -ne '') { $extra = @('-ngl', $ngl) }
 Write-Host "model: ${model}:$quant (the first run downloads it into $env:LLAMA_CACHE)"
 Write-Host "open http://localhost:$port when the server says it is listening. Stop with Ctrl+C."
-Write-Host "MistralMosaic-24B-v2 is a base model: it continues text and does not follow chat instructions."
-& $exe -hf "${model}:$quant" -c $ctx @extra -fa on --port $port
+if ($which -eq 'v2') { Write-Host "MistralMosaic-24B-v2 is a base model: it continues text and does not follow chat instructions." }
+& $exe -hf "${model}:$quant" -c $ctx @extra -fa on --jinja --port $port

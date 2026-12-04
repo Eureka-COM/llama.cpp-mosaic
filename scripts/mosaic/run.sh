@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Download prebuilt llama.cpp-mosaic and run MistralMosaic-24B-v2 (GGUF) with llama-server.
+# Download prebuilt llama.cpp-mosaic and run MistralMosaic-24B-Instruct (chat, default) or -v2 (base) as GGUF with llama-server.
 # One line (Linux x64):
 #   curl -fsSL https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts/mosaic/run.sh | bash
-# Options (environment variables): MOSAIC_QUANT (Q4_K_M | Q3_K_M | Q6_K | Q8_0), MOSAIC_DIR (~/mistral-mosaic), MOSAIC_CTX (4096),
+# Options (environment variables): MOSAIC_MODEL (instruct | v2), MOSAIC_QUANT (Q4_K_M; see the model's GGUF page for the others), MOSAIC_DIR (~/mistral-mosaic), MOSAIC_CTX (4096),
 #   MOSAIC_PORT (8080), MOSAIC_BUILD (auto | cuda-12.8 | cpu), MOSAIC_NGL (GPU layers; default: llama.cpp fits them to the GPU memory), MOSAIC_TAG (latest release)
 set -euo pipefail
 
@@ -14,7 +14,11 @@ BUILD=${MOSAIC_BUILD:-auto}
 TAG=${MOSAIC_TAG:-}
 NGL=${MOSAIC_NGL:-}
 REPO=Eureka-COM/llama.cpp-mosaic
-MODEL=Eureka-COM/MistralMosaic-24B-v2-GGUF
+case "${MOSAIC_MODEL:-instruct}" in
+  instruct) MODEL=Eureka-COM/MistralMosaic-24B-Instruct-GGUF ;;
+  v2)       MODEL=Eureka-COM/MistralMosaic-24B-v2-GGUF ;;
+  *) echo "MOSAIC_MODEL must be instruct or v2" >&2; exit 1 ;;
+esac
 
 if [ "$BUILD" = auto ]; then
   BUILD=cpu
@@ -48,5 +52,5 @@ EXTRA=()
 if [ "$BUILD" = cpu ]; then EXTRA=(-ngl 0); elif [ -n "$NGL" ]; then EXTRA=(-ngl "$NGL"); fi
 echo "model: $MODEL:$QUANT (the first run downloads it into $LLAMA_CACHE)"
 echo "open http://localhost:$PORT when the server says it is listening. Stop with Ctrl+C."
-echo "MistralMosaic-24B-v2 is a base model: it continues text and does not follow chat instructions."
-exec "$BIN/llama-server" -hf "$MODEL:$QUANT" -c "$CTX" "${EXTRA[@]}" -fa on --port "$PORT"
+[ "$MODEL" = Eureka-COM/MistralMosaic-24B-v2-GGUF ] && echo "MistralMosaic-24B-v2 is a base model: it continues text and does not follow chat instructions."
+exec "$BIN/llama-server" -hf "$MODEL:$QUANT" -c "$CTX" "${EXTRA[@]}" -fa on --jinja --port "$PORT"

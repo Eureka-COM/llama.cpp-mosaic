@@ -1,6 +1,6 @@
 # llama.cpp-mosaic
 
-llama.cpp with the `mistral-mosaic` architecture, to run the GGUF files of [MistralMosaic-24B-v2](https://huggingface.co/Eureka-COM/MistralMosaic-24B-v2-GGUF) (Memory Mosaics in place of attention). Upstream llama.cpp cannot load these files.
+llama.cpp with the `mistral-mosaic` architecture, to run the GGUF files of [MistralMosaic-24B-Instruct](https://huggingface.co/Eureka-COM/MistralMosaic-24B-Instruct-GGUF) (chat) and [MistralMosaic-24B-v2](https://huggingface.co/Eureka-COM/MistralMosaic-24B-v2-GGUF) (base) (Memory Mosaics in place of attention). Upstream llama.cpp cannot load these files.
 
 - Base: llama.cpp commit `6d8a8886fa44a4a404c58ace93052ea680193981`
 - Change: one patch, the same as `patch/mistral-mosaic.patch` in the model repository. Only `src/`, `include/llama.h`, the GGUF converter and one example change; ggml and its backends are not changed.
@@ -8,7 +8,7 @@ llama.cpp with the `mistral-mosaic` architecture, to run the GGUF files of [Mist
 
 ## One line
 
-Downloads the prebuilt package for your GPU, the Q4_K_M GGUF from Hugging Face, and starts `llama-server` (open http://localhost:8080).
+Downloads the prebuilt package for your GPU, the Q4_K_M GGUF of MistralMosaic-24B-Instruct from Hugging Face, and starts `llama-server` with the chat page (open http://localhost:8080).
 
 ```powershell
 # Windows (PowerShell)
@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts
 curl -fsSL https://raw.githubusercontent.com/Eureka-COM/llama.cpp-mosaic/mosaic/scripts/mosaic/run.sh | bash
 ```
 
-Options are environment variables: `MOSAIC_QUANT` (Q4_K_M), `MOSAIC_DIR`, `MOSAIC_CTX` (4096), `MOSAIC_PORT` (8080), `MOSAIC_BUILD` (auto).
+Options are environment variables: `MOSAIC_MODEL` (instruct, or v2 for the base model), `MOSAIC_QUANT` (Q4_K_M), `MOSAIC_DIR`, `MOSAIC_CTX` (4096), `MOSAIC_PORT` (8080), `MOSAIC_BUILD` (auto).
 
 ## Prebuilt binaries
 
